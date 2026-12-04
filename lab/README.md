@@ -106,5 +106,8 @@ Don't share them.
 ## Cleaning up afterward
 
 `..\scripts\Invoke-InvestigationCleanup.ps1` reviews and removes what an investigation leaves
-behind: the broad Microsoft Graph Command Line Tools consent grant and disabled rogue devices.
-Run `-Action Report` first. Remove the grant last, when you're finished collecting.
+behind: the broad Microsoft Graph consent grants and disabled rogue devices.
+Run `-Action Report` first. Remove the grants last, when you're finished collecting. Use
+`-ClientAppId GraphAll` to cover Graph Explorer as well as Graph PowerShell, and add
+`-IncludeAdminConsent` to remove a tenant-wide grant from a "Consent on behalf of your
+organization" click.

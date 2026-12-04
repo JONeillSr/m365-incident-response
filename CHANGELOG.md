@@ -5,6 +5,20 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-04
+
+### Added
+- `scripts/Invoke-InvestigationCleanup.ps1` v1.0.2: `-ClientAppId` (app IDs or the
+  `GraphCommandLineTools`, `GraphExplorer`, and `GraphAll` shortcuts) reviews and removes Graph
+  Explorer grants and any other app's grants, not only Graph PowerShell's.
+- `-IncludeAdminConsent` lets `RemoveGrant` and `TrimGrant` remove or trim the tenant-wide
+  (AllPrincipals) grant that the "Consent on behalf of your organization" box creates.
+
+### Changed
+- An app with no service principal in the tenant is reported and skipped instead of stopping the
+  script. A grant cleanup that leaves out Graph Command Line Tools warns that this session's own
+  grant is on that app.
+
 ## [1.0.0] - 2026-11-20
 
 ### Added

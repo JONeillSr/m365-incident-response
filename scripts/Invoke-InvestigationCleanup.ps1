@@ -1,62 +1,102 @@
 <#
 .SYNOPSIS
     Reviews and removes what a Microsoft 365 compromise investigation leaves behind: the broad
-    Microsoft Graph Command Line Tools consent grant and the disabled rogue devices.
+    Microsoft Graph consent grants (Graph PowerShell, Graph Explorer, or any other client app)
+    and the disabled rogue devices.
 
 .DESCRIPTION
     Evidence collection with Microsoft Graph PowerShell consents the Microsoft Graph Command Line
     Tools application to broad delegated scopes (AuditLog.Read.All, Directory.Read.All, and
-    often write scopes left over from earlier admin work). That grant outlives the incident.
-    This script finds it and removes or trims it, and deletes the rogue devices you disabled
-    during containment once you no longer need them as evidence.
+    often write scopes left over from earlier admin work). Graph Explorer collects the same kind
+    of grant when you use it for a quick fix. Those grants outlive the incident. This script
+    finds them and removes or trims them, and deletes the rogue devices you disabled during
+    containment once you no longer need them as evidence.
 
     1. Connects to Microsoft Graph with only the scopes the chosen -Action needs (or reuses
        an existing Connect-MgGraph session).
-    2. Report (default, read-only): lists every delegated grant held by Microsoft Graph
-       Command Line Tools for the target user, flags write and send scopes, warns about any
-       tenant-wide admin consent, and lists the user's registered devices with their enabled
+    2. Report (default, read-only): for each app in -ClientAppId, lists every delegated grant
+       it holds for the target user, flags write and send scopes, and lists any tenant-wide
+       admin consent grant. Then lists the user's registered devices with their enabled
        state, OS build, and last sign-in.
-    3. RemoveGrant: deletes the user's grants to Microsoft Graph Command Line Tools. The next
-       Connect-MgGraph asks for consent again, for only the scopes it requests.
-    4. TrimGrant: replaces the scopes on those grants with -KeepScopes.
+    3. RemoveGrant: deletes the user's grants to those apps. With -IncludeAdminConsent it
+       also deletes their tenant-wide admin consent grants. The next sign-in to the app asks
+       for consent again, for only the scopes it requests.
+    4. TrimGrant: replaces the scopes on those grants with -KeepScopes (admin consent grants
+       too, with -IncludeAdminConsent).
     5. RemoveDevices: deletes the devices named in -DeviceId, but only if each one is
        registered to the target user and is already disabled.
 
     ORDER THAT MATTERS:
-    Run RemoveGrant last. Connecting with DelegatedPermissionGrant.ReadWrite.All adds that
-    scope to the very grant you are cleaning up, so anything you do afterwards in the same
-    session re-widens it. The script disconnects from Graph after RemoveGrant or TrimGrant.
-    Delete devices only after the evidence export holds them (Invoke-M365IncidentResponse.ps1
-    -Action Collect writes Devices.json and the directory audit).
+    Run RemoveGrant last. The script connects through Microsoft Graph Command Line Tools, and
+    connecting with DelegatedPermissionGrant.ReadWrite.All adds that scope to that app's grant,
+    so anything you do afterwards in the same session re-widens it. Keep Graph Command Line
+    Tools in -ClientAppId when you clean up other apps (the GraphAll shortcut does this). The
+    script disconnects from Graph after RemoveGrant or TrimGrant. Delete devices only after the
+    evidence export holds them (Invoke-M365IncidentResponse.ps1 -Action Collect writes
+    Devices.json and the directory audit).
+
+    ADMIN CONSENT:
+    The "Consent on behalf of your organization" box on the consent prompt creates a
+    tenant-wide (AllPrincipals) grant that applies to every user in the tenant, and it gets
+    ticked often. Report always lists these grants. RemoveGrant and TrimGrant change them only
+    with -IncludeAdminConsent. After you remove one, every admin who next uses that app sees the
+    consent prompt again; leave the box clear that time so the new grant covers only them.
 
     SAFETY:
-    Every change supports -WhatIf and asks for confirmation (ConfirmImpact High). The script
-    never changes a tenant-wide (AllPrincipals) admin consent grant; it reports it so an
-    administrator can decide deliberately. Enabled devices are never deleted.
+    Every change supports -WhatIf and asks for confirmation (ConfirmImpact High). Admin consent
+    grants are never changed without -IncludeAdminConsent. Enabled devices are never deleted.
 
 .PARAMETER Action
     Report (default), RemoveGrant, TrimGrant, or RemoveDevices.
 
+.PARAMETER ClientAppId
+    The client apps whose grants are reviewed and changed: application (client) IDs, or these
+    shortcuts:
+      GraphCommandLineTools  14d82eec-204b-4c2f-b7e8-296a70dab67e (Microsoft Graph PowerShell)
+      GraphExplorer          de8bc8b5-d9f9-48b1-a8ad-b748da725064
+      GraphAll               both of the above
+    Default: GraphCommandLineTools. An app that has never been used in the tenant (no service
+    principal) is reported as such and skipped.
+
+.PARAMETER IncludeAdminConsent
+    Makes RemoveGrant and TrimGrant act on the apps' tenant-wide (AllPrincipals) admin consent
+    grants as well as the target user's own grants. Needs Cloud Application Administrator,
+    Application Administrator, or Privileged Role Administrator. Valid only with RemoveGrant
+    and TrimGrant.
+
 .PARAMETER UserPrincipalName
-    The account whose grant and registered devices are reviewed. Default: the account signed
+    The account whose grants and registered devices are reviewed. Default: the account signed
     in to Microsoft Graph. When the investigator and the compromised user differ, run the grant
     actions for the investigator and RemoveDevices for the compromised user.
 
 .PARAMETER KeepScopes
-    Scopes left on the grant by TrimGrant. Default: openid profile offline_access User.Read.
+    Scopes left on the grants by TrimGrant. Default: openid profile offline_access User.Read.
 
 .PARAMETER DeviceId
     Directory object IDs (the Id column in the Report output) of the devices RemoveDevices
     deletes. Required for RemoveDevices; the script never picks devices on its own.
 
 .PARAMETER PassThru
-    Returns the report as an object (Grants, AdminConsent, Devices) in addition to the tables.
+    Returns the report as an object (User, Apps, Grants, AdminConsent, Devices) in addition to
+    the tables.
 
 .EXAMPLE
     .\Invoke-InvestigationCleanup.ps1
 
     Read-only review of the signed-in account's Graph Command Line Tools grant and registered
     devices. Run this first.
+
+.EXAMPLE
+    .\Invoke-InvestigationCleanup.ps1 -ClientAppId GraphAll
+
+    Read-only review of the Graph PowerShell and Graph Explorer grants, including any
+    tenant-wide admin consent on either app.
+
+.EXAMPLE
+    .\Invoke-InvestigationCleanup.ps1 -Action RemoveGrant -ClientAppId GraphAll -IncludeAdminConsent -WhatIf
+
+    Shows every grant that would be deleted on both apps: your own and the tenant-wide admin
+    consent grants. Run it again without -WhatIf as the last step of the cleanup.
 
 .EXAMPLE
     .\Invoke-InvestigationCleanup.ps1 -Action RemoveDevices -UserPrincipalName alex@somedomainsomewhere.com -DeviceId 1b2c...,7d8e... -WhatIf
@@ -77,7 +117,7 @@
 
 .NOTES
     Script Name  : Invoke-InvestigationCleanup.ps1
-    Version      : 1.0.1
+    Version      : 1.0.2
     Author       : John O'Neill Sr.
     Company      : Azure Innovators
     Website      : https://www.azureinnovators.com
@@ -88,7 +128,8 @@
     - Report: DelegatedPermissionGrant.Read.All, Application.Read.All, User.Read.All,
       Device.Read.All (Global Reader is enough)
     - RemoveGrant / TrimGrant: DelegatedPermissionGrant.ReadWrite.All (Privileged Role
-      Administrator or Cloud Application Administrator)
+      Administrator, Cloud Application Administrator, or Application Administrator), for
+      your own grants and for -IncludeAdminConsent
     - RemoveDevices: Device.ReadWrite.All (Cloud Device Administrator or Intune Administrator)
     - Run from a trusted admin workstation; test in a nonproduction tenant first
 
@@ -101,12 +142,23 @@
                           truncates them. Report now warns when a disabled device shows
                           activity inside the 30-day sign-in log window (found on the first
                           live run: a disabled rogue device with a later sign-in date).
+    v1.0.2 - 2026-12-04 - Added -ClientAppId (app IDs or the GraphCommandLineTools,
+                          GraphExplorer, and GraphAll shortcuts) so Graph Explorer grants and
+                          any other app's grants can be reviewed and removed too. Added
+                          -IncludeAdminConsent so RemoveGrant and TrimGrant can remove or trim
+                          the tenant-wide (AllPrincipals) admin consent grant that the "Consent
+                          on behalf of your organization" box creates. An app with no service
+                          principal in the tenant is now reported and skipped instead of
+                          stopping the script. Warns when Graph Command Line Tools is left out
+                          of a grant cleanup, since this session's own grant is on that app.
 #>
 
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
 param(
     [ValidateSet('Report', 'RemoveGrant', 'TrimGrant', 'RemoveDevices')]
     [string]$Action = 'Report',
+    [string[]]$ClientAppId = @('GraphCommandLineTools'),
+    [switch]$IncludeAdminConsent,
     [string]$UserPrincipalName,
     [string]$KeepScopes = 'openid profile offline_access User.Read',
     [string[]]$DeviceId,
@@ -117,8 +169,30 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $GraphCliAppId = '14d82eec-204b-4c2f-b7e8-296a70dab67e'   # Microsoft Graph Command Line Tools, same in every tenant
+$GraphExplorerAppId = 'de8bc8b5-d9f9-48b1-a8ad-b748da725064'   # Graph Explorer, same in every tenant
 $RiskPattern = 'ReadWrite|Write|\.Send|FullControl|AccessAsUser'
 
+$shortcuts = @{
+    GraphCommandLineTools = @($GraphCliAppId)
+    GraphExplorer         = @($GraphExplorerAppId)
+    GraphAll              = @($GraphCliAppId, $GraphExplorerAppId)
+}
+$appIds = [System.Collections.Generic.List[string]]::new()
+foreach ($entry in $ClientAppId) {
+    $key = @($shortcuts.Keys | Where-Object { $_ -eq $entry })
+    $ids = if ($key) { $shortcuts[$key[0]] } else { @($entry) }
+    foreach ($id in $ids) {
+        $guid = [guid]::Empty
+        if (-not [guid]::TryParse($id, [ref]$guid)) {
+            throw "-ClientAppId '$entry' is neither an application (client) ID nor one of: $($shortcuts.Keys -join ', ')."
+        }
+        if ($guid.ToString() -notin $appIds) { $appIds.Add($guid.ToString()) }
+    }
+}
+
+if ($IncludeAdminConsent -and $Action -notin 'RemoveGrant', 'TrimGrant') {
+    throw "-IncludeAdminConsent works only with -Action RemoveGrant or TrimGrant. Report always lists admin consent grants."
+}
 if ($Action -eq 'RemoveDevices' -and -not $DeviceId) {
     throw "RemoveDevices needs -DeviceId. Run the default Report first and copy the Id of each disabled rogue device."
 }
@@ -157,10 +231,6 @@ function Get-GraphPaged([string]$Uri) {
 #region Gather
 $user = Invoke-MgGraphRequest -Method GET -OutputType PSObject `
     -Uri "https://graph.microsoft.com/v1.0/users/$([uri]::EscapeDataString($UserPrincipalName))?`$select=id,userPrincipalName"
-$sp = Invoke-MgGraphRequest -Method GET -OutputType PSObject `
-    -Uri "https://graph.microsoft.com/v1.0/servicePrincipals(appId='$GraphCliAppId')?`$select=id,displayName"
-$allGrants = Get-GraphPaged "https://graph.microsoft.com/v1.0/oauth2PermissionGrants?`$filter=clientId eq '$($sp.id)'"
-
 $resourceNames = @{}
 function Get-ResourceName([string]$Id) {
     if (-not $resourceNames.ContainsKey($Id)) {
@@ -170,10 +240,11 @@ function Get-ResourceName([string]$Id) {
     }
     $resourceNames[$Id]
 }
-function ConvertTo-GrantRow($g) {
+function ConvertTo-GrantRow($g, [string]$AppName) {
     $list = @($g.scope -split '\s+' | Where-Object { $_ } | Sort-Object -Unique)
     [pscustomobject]@{
         Id          = $g.id
+        App         = $AppName
         ConsentType = $g.consentType
         Resource    = Get-ResourceName $g.resourceId
         ScopeCount  = $list.Count
@@ -182,11 +253,29 @@ function ConvertTo-GrantRow($g) {
     }
 }
 
-$userGrants = @($allGrants | Where-Object { $_.consentType -eq 'Principal' -and $_.principalId -eq $user.id } |
-    ForEach-Object { ConvertTo-GrantRow $_ })
-$adminGrants = @($allGrants | Where-Object { $_.consentType -eq 'AllPrincipals' } | ForEach-Object { ConvertTo-GrantRow $_ })
-$otherUsers = @($allGrants | Where-Object { $_.consentType -eq 'Principal' -and $_.principalId -ne $user.id } |
-    Select-Object -ExpandProperty principalId -Unique).Count
+$apps = foreach ($appId in $appIds) {
+    $sp = @(Get-GraphPaged "https://graph.microsoft.com/v1.0/servicePrincipals?`$filter=appId eq '$appId'&`$select=id,appId,displayName") |
+        Select-Object -First 1
+    if (-not $sp) {
+        [pscustomobject]@{ AppId = $appId; Name = $appId; SpId = $null; UserGrants = @(); AdminGrants = @(); OtherUsers = 0 }
+        continue
+    }
+    $grants = @(Get-GraphPaged "https://graph.microsoft.com/v1.0/oauth2PermissionGrants?`$filter=clientId eq '$($sp.id)'")
+    [pscustomobject]@{
+        AppId       = $appId
+        Name        = $sp.displayName
+        SpId        = $sp.id
+        UserGrants  = @($grants | Where-Object { $_.consentType -eq 'Principal' -and $_.principalId -eq $user.id } |
+            ForEach-Object { ConvertTo-GrantRow $_ $sp.displayName })
+        AdminGrants = @($grants | Where-Object { $_.consentType -eq 'AllPrincipals' } |
+            ForEach-Object { ConvertTo-GrantRow $_ $sp.displayName })
+        OtherUsers  = @($grants | Where-Object { $_.consentType -eq 'Principal' -and $_.principalId -ne $user.id } |
+            Select-Object -ExpandProperty principalId -Unique).Count
+    }
+}
+$apps = @($apps)
+$userGrants = @($apps | ForEach-Object { $_.UserGrants })
+$adminGrants = @($apps | ForEach-Object { $_.AdminGrants })
 
 $devSelect = 'id,deviceId,displayName,accountEnabled,operatingSystem,operatingSystemVersion,approximateLastSignInDateTime,trustType,isManaged,isCompliant'
 $devices = @(Get-GraphPaged "https://graph.microsoft.com/v1.0/users/$($user.id)/registeredDevices/microsoft.graph.device?`$select=$devSelect" |
@@ -204,17 +293,25 @@ $devices = @(Get-GraphPaged "https://graph.microsoft.com/v1.0/users/$($user.id)/
 #endregion
 
 #region Report
-Write-Host "`nMicrosoft Graph Command Line Tools grants for $($user.userPrincipalName)" -ForegroundColor Cyan
-if ($userGrants.Count) {
-    $userGrants | Format-List Id, Resource, ScopeCount, RiskyScopes, Scopes | Out-Host
-} else {
-    Write-Host "  None. Nothing to clean up for this account." -ForegroundColor Green
+foreach ($app in $apps) {
+    if (-not $app.SpId) {
+        Write-Host "`n$($app.AppId): not used in this tenant (no service principal). Nothing to clean up." -ForegroundColor DarkGray
+        continue
+    }
+    Write-Host "`n$($app.Name) grants for $($user.userPrincipalName)" -ForegroundColor Cyan
+    if ($app.UserGrants.Count) {
+        $app.UserGrants | Format-List Id, Resource, ScopeCount, RiskyScopes, Scopes | Out-Host
+    } else {
+        Write-Host "  None. Nothing to clean up for this account." -ForegroundColor Green
+    }
+    if ($app.AdminGrants.Count) {
+        $how = if ($IncludeAdminConsent) { "-IncludeAdminConsent is set, so $Action covers it too." }
+               else { "It applies to every user. Add -IncludeAdminConsent to RemoveGrant or TrimGrant to change it." }
+        Write-Warning "Tenant-wide admin consent exists for $($app.Name) ($($app.AdminGrants.Count) grant(s)). $how"
+        $app.AdminGrants | Format-List Id, Resource, ScopeCount, RiskyScopes, Scopes | Out-Host
+    }
+    if ($app.OtherUsers) { Write-Host "  $($app.OtherUsers) other user(s) also hold their own grant to this app." -ForegroundColor DarkGray }
 }
-if ($adminGrants.Count) {
-    Write-Warning "Tenant-wide admin consent exists for Microsoft Graph Command Line Tools ($($adminGrants.Count) grant(s)). It applies to every user. This script reports it but never changes it."
-    $adminGrants | Format-List Id, Resource, ScopeCount, RiskyScopes | Out-Host
-}
-if ($otherUsers) { Write-Host "  $otherUsers other user(s) also hold their own grant to this app." -ForegroundColor DarkGray }
 
 Write-Host "`nRegistered devices for $($user.userPrincipalName)" -ForegroundColor Cyan
 if ($devices.Count) {
@@ -231,21 +328,32 @@ if ($devices.Count) {
 #endregion
 
 #region Act
+$targets = @($userGrants)
+if ($IncludeAdminConsent) { $targets += $adminGrants }
+function Get-GrantHolder($g) {
+    if ($g.ConsentType -eq 'AllPrincipals') { 'Tenant-wide (all users)' } else { $user.userPrincipalName }
+}
+if ($Action -in 'RemoveGrant', 'TrimGrant') {
+    if (-not $targets.Count) { Write-Host "`nNo grants to change." -ForegroundColor Green }
+    if ($GraphCliAppId -notin $appIds) {
+        Write-Warning "This session signs in through Microsoft Graph Command Line Tools, so that app's grant now holds DelegatedPermissionGrant.ReadWrite.All. Add -ClientAppId GraphAll (or run RemoveGrant again with the default) to clean it up as well."
+    }
+}
 switch ($Action) {
     'RemoveGrant' {
-        foreach ($g in $userGrants) {
-            if ($PSCmdlet.ShouldProcess("$($user.userPrincipalName) -> $($g.Resource) ($($g.ScopeCount) scopes)", 'Delete Graph Command Line Tools grant')) {
+        foreach ($g in $targets) {
+            if ($PSCmdlet.ShouldProcess("$(Get-GrantHolder $g) -> $($g.App) -> $($g.Resource) ($($g.ScopeCount) scopes)", "Delete $($g.App) grant")) {
                 Invoke-MgGraphRequest -Method DELETE -Uri "https://graph.microsoft.com/v1.0/oauth2PermissionGrants/$($g.Id)"
-                Write-Host "Deleted grant $($g.Id) ($($g.Resource))." -ForegroundColor Green
+                Write-Host "Deleted $(Get-GrantHolder $g) grant $($g.Id) ($($g.App) -> $($g.Resource))." -ForegroundColor Green
             }
         }
     }
     'TrimGrant' {
-        foreach ($g in $userGrants) {
-            if ($PSCmdlet.ShouldProcess("$($user.userPrincipalName) -> $($g.Resource)", "Replace $($g.ScopeCount) scopes with '$KeepScopes'")) {
+        foreach ($g in $targets) {
+            if ($PSCmdlet.ShouldProcess("$(Get-GrantHolder $g) -> $($g.App) -> $($g.Resource)", "Replace $($g.ScopeCount) scopes with '$KeepScopes'")) {
                 Invoke-MgGraphRequest -Method PATCH -Uri "https://graph.microsoft.com/v1.0/oauth2PermissionGrants/$($g.Id)" `
                     -Body (@{ scope = $KeepScopes } | ConvertTo-Json) -ContentType 'application/json'
-                Write-Host "Trimmed grant $($g.Id) ($($g.Resource)) to: $KeepScopes" -ForegroundColor Green
+                Write-Host "Trimmed $(Get-GrantHolder $g) grant $($g.Id) ($($g.App) -> $($g.Resource)) to: $KeepScopes" -ForegroundColor Green
             }
         }
     }
@@ -271,5 +379,11 @@ if ($Action -in 'RemoveGrant', 'TrimGrant' -and -not $WhatIfPreference) {
 }
 
 if ($PassThru) {
-    [pscustomobject]@{ User = $user.userPrincipalName; Grants = $userGrants; AdminConsent = $adminGrants; Devices = $devices }
+    [pscustomobject]@{
+        User         = $user.userPrincipalName
+        Apps         = @($apps | Select-Object AppId, Name, SpId, OtherUsers)
+        Grants       = $userGrants
+        AdminConsent = $adminGrants
+        Devices      = $devices
+    }
 }
