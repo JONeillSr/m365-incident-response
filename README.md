@@ -6,8 +6,10 @@ compromise, built during a real one.
 In 2026 my own Microsoft 365 account was taken over through device code phishing. The attacker
 registered rogue devices, hid replies with inbox rules, and sent a phishing campaign from my
 mailbox. These are the tools I built to reconstruct what happened, prove the fix, and tell the
-people who got the email. The full story is in the
-[Azure Innovators incident response series](https://www.azureinnovators.com/blog/).
+people who got the email. The full story starts with the
+[post-mortem](https://www.azureinnovators.com/2026/11/18/microsoft-365-account-compromise-post-mortem-device-code-phishing/),
+and [Part 7 of the series](https://www.azureinnovators.com/2026/12/21/microsoft-365-incident-response-powershell-toolkit-github/)
+walks through this toolkit, with links to every part.
 
 **Test everything in a nonproduction tenant before you rely on it in an incident.**
 
